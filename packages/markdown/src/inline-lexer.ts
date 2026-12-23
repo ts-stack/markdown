@@ -89,7 +89,7 @@ export class InlineLexer {
       br: /^ {2,}\n(?!\s*$)/,
       text: /^[\s\S]+?(?=[\\<!\[_*`]| {2,}\n|$)/,
       _inside: /(?:\[[^\]]*\]|[^\[\]]|\](?=[^\[]*\]))*/,
-      _href: /\s*<?([\s\S]*?)>?(?:\s+['"]([\s\S]*?)['"])?\s*/,
+      _href: /\s*(?!\s)<?([\s\S]*?)(?!(?<=\s)\s)>?(?:\s+['"]([\s\S]*?)['"])?\s*/,
     };
 
     base.link = new ExtendRegexp(base.link).setGroup('inside', base._inside).setGroup('href', base._href).getRegexp();
@@ -277,9 +277,15 @@ export class InlineLexer {
       }
 
       // code
-      if ((execArr = this.rules.code.exec(nextPart))) {
-        nextPart = nextPart.substring(execArr[0].length);
-        out += this.renderer.codespan(this.options.escape(execArr[2].trim(), true));
+      if (nextPart.charCodeAt(0) === 96) {
+        if ((execArr = this.execCode(nextPart))) {
+          nextPart = nextPart.substring(execArr[0].length);
+          out += this.renderer.codespan(this.options.escape(execArr[2].trim(), true));
+        } else {
+          const run = /^`+/.exec(nextPart)[0];
+          nextPart = nextPart.substring(run.length);
+          out += this.renderer.text(this.options.escape(this.smartypants(run)));
+        }
         continue;
       }
 
@@ -310,6 +316,42 @@ export class InlineLexer {
     }
 
     return out;
+  }
+
+  /**
+   * Same result as /^(`+)([\s\S]*?[^`])\1(?!`)/, without rescanning the text once for every
+   * possible length of the opening run.
+   */
+  protected execCode(src: string): RegExpExecArray | null {
+    const opening = /^`+/.exec(src);
+    if (!opening) {
+      return null;
+    }
+
+    const max = opening[0].length;
+    const runs = /`+/g;
+    let bestSize = 0;
+    let bestIndex = -1;
+    let run: RegExpExecArray;
+    runs.lastIndex = max;
+
+    while (bestSize < max && (run = runs.exec(src))) {
+      const length = run[0].length;
+      if (length <= max && length > bestSize) {
+        bestSize = length;
+        bestIndex = run.index;
+      }
+    }
+
+    if (!bestSize) {
+      return null;
+    }
+
+    return [
+      src.slice(0, bestIndex + bestSize),
+      src.slice(0, bestSize),
+      src.slice(bestSize, bestIndex),
+    ] as unknown as RegExpExecArray;
   }
 
   /**

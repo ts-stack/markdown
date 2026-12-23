@@ -65,7 +65,7 @@ export class BlockLexer<T extends typeof BlockLexer> {
       newline: /^\n+/,
       code: /^( {4}[^\n]+\n*)+/,
       hr: /^( *[-*_]){3,} *(?:\n+|$)/,
-      heading: /^ *(#{1,6}) *([^\n]+?) *#* *(?:\n+|$)/,
+      heading: /^ *(#{1,6}) *([^\n]+?)(?!(?<= ) )(?!(?<=#{8})#)(?: *#+)? *(?:\n+|$)/,
       lheading: /^([^\n]+)\n *(=|-){2,} *(?:\n+|$)/,
       blockquote: /^( *>[^\n]+(\n[^\n]+)*\n*)+/,
       list: /^( *)(bull) [\s\S]+?(?:hr|def|\n{2,}(?! )(?!\1bull )\n*|\s*$)/,
@@ -120,13 +120,17 @@ export class BlockLexer<T extends typeof BlockLexer> {
     const gfm: RulesBlockGfm = {
       ...base,
       ...{
-        fences: /^ *(`{3,}|~{3,})[ \.]*((\S+)? *[^\n]*)\n([\s\S]*?)\s*\1 *(?:\n+|$)/,
+        fences: /^ *(`{3,}|~{3,})[ \.]*(?![ \.])((?:(\S+)(?!\S))? *(?! )[^\n]*)\n([\s\S]*?(?<=[`~])(?= *(?![^\n]))(?<=\1)) *(?:\n+|$)/,
         paragraph: /^/,
-        heading: /^ *(#{1,6}) +([^\n]+?) *#* *(?:\n+|$)/,
+        heading: /^ *(#{1,6}) +([^\n]+?)(?!(?<= ) )(?!(?<=#{8})#)(?: *#+)? *(?:\n+|$)/,
       },
     };
 
-    const group1 = gfm.fences.source.replace('\\1', '\\2');
+    // Non-backtracking equivalent of `gfm.fences` for the negative lookahead in `gfm.paragraph`.
+    // Preserves the 4 capture groups before `group2` so `base.list`'s `\3` reference stays unchanged.
+    const group1 =
+      /^ *(?:(`{3,}(?!`))[^\n]*\n[\s\S]*?(?<!`)`{3,}(?!`)|(~{3,}(?!~))[^\n]*\n[\s\S]*?(?<!~)~{3,}(?!~))()() *(?:\n+|$)/
+        .source;
     const group2 = base.list.source.replace('\\1', '\\3');
 
     gfm.paragraph = new ExtendRegexp(base.paragraph).setGroup('(?!', `(?!${group1}|${group2}|`).getRegexp();
@@ -193,7 +197,7 @@ export class BlockLexer<T extends typeof BlockLexer> {
       }
 
       // fences code (gfm)
-      if (this.hasRulesGfm && (execArr = (this.rules as RulesBlockGfm).fences.exec(nextPart))) {
+      if (this.hasRulesGfm && (execArr = this.execFences(nextPart))) {
         nextPart = nextPart.substring(execArr[0].length);
 
         this.tokens.push({
@@ -453,5 +457,51 @@ export class BlockLexer<T extends typeof BlockLexer> {
     }
 
     return { tokens: this.tokens, links: this.links };
+  }
+
+  /**
+   * Same result as /^ *(`{3,}|~{3,})[ \.]*((\S+)? *[^\n]*)\n([\s\S]*?)\s*\1 *(?:\n+|$)/,
+   * without backtracking over every possible length of the opening fence.
+   */
+  protected execFences(src: string): RegExpExecArray | null {
+    const opening = /^ *(`{3,}(?!`)|~{3,}(?!~))([^\n]*)\n/.exec(src);
+    if (!opening) {
+      return null;
+    }
+
+    const fenceRun = opening[1];
+    const maxLen = fenceRun.length;
+    const bodyStart = opening[0].length;
+    const closingRe = fenceRun[0] === '`' ? /(?<!`)(`{3,})(?!`) *(?:\n+|$)/g : /(?<!~)(~{3,})(?!~) *(?:\n+|$)/g;
+    closingRe.lastIndex = bodyStart;
+
+    let bestLen = 0;
+    let bestMatch: RegExpExecArray = null;
+    let match: RegExpExecArray;
+
+    while (bestLen < maxLen && (match = closingRe.exec(src))) {
+      const len = match[1].length;
+      if (len > bestLen) {
+        bestLen = Math.min(len, maxLen);
+        bestMatch = match;
+      }
+    }
+
+    if (!bestLen) {
+      return null;
+    }
+
+    const info = (fenceRun.slice(bestLen) + opening[2]).replace(/^[ .]+/, '');
+    const langMatch = /^\S+/.exec(info);
+    const textEnd = bestMatch.index + bestMatch[1].length - bestLen;
+    const end = bestMatch.index + bestMatch[0].length;
+
+    return [
+      src.slice(0, end),
+      fenceRun.slice(0, bestLen),
+      info,
+      langMatch ? langMatch[0] : undefined,
+      src.slice(bodyStart, textEnd).trimEnd(),
+    ] as unknown as RegExpExecArray;
   }
 }
