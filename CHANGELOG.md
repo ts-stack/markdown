@@ -1,5 +1,12 @@
+<a name="1.5.1"></a>
+# [1.5.1](https://github.com/ts-stack/markdown/releases/tag/1.5.1) (2026-12-23)
+
+### Bug Fixes
+
+- **Security:** Fixed ReDoS (CWE-1333) backtracking in `BlockLexer` (`heading`, `fences`, and `fences` embedded in `paragraph`) and `InlineLexer` (`_href` in `link`, and `code`). Added single-pass `execFences()` and `execCode()` methods to avoid quadratic backtracking on long fence and backtick runs. Reported by F1Security Team HLML (@HLMLSAMDO).
+
 <a name="1.5.0"></a>
-# [1.5.0](https://github.com/ts-stack/markdown/releases/tag/1.5.0) (2023-08-24)
+## [1.5.0](https://github.com/ts-stack/markdown/releases/tag/1.5.0) (2023-08-24)
 
 ### Features
 
